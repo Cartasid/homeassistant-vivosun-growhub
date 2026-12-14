@@ -171,7 +171,7 @@ class HeaterState(TypedDict, total=False):
 class AirConditionerState(TypedDict, total=False):
     """Normalized AeroLush air conditioner state slice from shadow.reported."""
 
-    on: bool
+    on: bool | None
     mode: int | None
     in_plan: int | None
     state: int | None
@@ -527,7 +527,10 @@ def _extract_reported(document: dict[str, object]) -> dict[str, object]:
     if state is not None:
         desired = _as_dict(state.get("desired"))
         if desired is not None:
-            return desired
+            # An accepted desired command is not device confirmation. Never
+            # replace C08 reported state with a pending/stale desired command.
+            # Retain legacy fallback behavior for the other existing devices.
+            return {key: value for key, value in desired.items() if key != SHADOW_KEY_AIR_CONDITIONER}
 
     raise ShadowParseError("Shadow payload does not include state.reported or state.desired")
 
@@ -664,19 +667,19 @@ def _parse_aircd_state(aircd: dict[str, object]) -> AirConditionerState:
     # clobber unrelated fields via _deep_merge_mapping (see _parse_dhmdf_state).
     result: AirConditionerState = {}
     if "state" in aircd:
-        state = _as_int(aircd.get("state"))
+        state = _normalize_sentinel_int(_as_int(aircd.get("state")))
         result["state"] = state
-        result["on"] = state == 1
+        result["on"] = state == 1 if state in (0, 1) else None
     if SHADOW_KEY_MODE in aircd:
         result["mode"] = _as_int(aircd.get(SHADOW_KEY_MODE))
     if "inPlan" in aircd:
-        result["in_plan"] = _as_int(aircd.get("inPlan"))
+        result["in_plan"] = _normalize_sentinel_int(_as_int(aircd.get("inPlan")))
     if "pause" in aircd:
-        result["pause"] = _as_int(aircd.get("pause"))
+        result["pause"] = _normalize_sentinel_int(_as_int(aircd.get("pause")))
     if "func" in aircd:
-        result["function"] = _as_int(aircd.get("func"))
+        result["function"] = _normalize_sentinel_int(_as_int(aircd.get("func")))
     if "wdLv" in aircd:
-        result["fan_level"] = _as_int(aircd.get("wdLv"))
+        result["fan_level"] = _normalize_sentinel_int(_as_int(aircd.get("wdLv")))
     if "tMin" in aircd:
         result["target_min_temp"] = _normalize_sentinel_int(_as_int(aircd.get("tMin")))
     if "tTemp" in aircd:

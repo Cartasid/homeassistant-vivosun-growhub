@@ -263,7 +263,7 @@ async def test_aerolush_state_mapping_cool_in_celsius() -> None:
 
     assert entity.temperature_unit == UnitOfTemperature.CELSIUS
     assert entity.hvac_mode == HVACMode.COOL
-    assert entity.hvac_action == HVACAction.COOLING
+    assert entity.hvac_action is None
     assert entity.target_temperature == pytest.approx(23.98)
     assert entity.target_humidity == pytest.approx(49.66)
     assert entity.current_temperature == pytest.approx(21.75)
@@ -277,6 +277,7 @@ async def test_aerolush_state_mapping_cool_in_celsius() -> None:
         "raw_fan_level": 100,
         "in_plan": 0,
         "pause": 0,
+        "activity_status": "unverified",
     }
 
 
@@ -287,14 +288,14 @@ async def test_aerolush_hvac_mode_off_and_function_modes() -> None:
     assert entity.hvac_mode == HVACMode.OFF
     assert entity.hvac_action == HVACAction.OFF
 
-    for func, mode, action in (
-        (2, HVACMode.HEAT, HVACAction.HEATING),
-        (3, HVACMode.DRY, HVACAction.DRYING),
-        (4, HVACMode.FAN_ONLY, HVACAction.FAN),
+    for func, mode in (
+        (2, HVACMode.HEAT),
+        (3, HVACMode.DRY),
+        (4, HVACMode.FAN_ONLY),
     ):
         coordinator.data = {"shadows": {_AC_DEV_ID: {"aircd": {"state": 1, "function": func}}}}
         assert entity.hvac_mode == mode
-        assert entity.hvac_action == action
+        assert entity.hvac_action is None
 
 
 async def test_aerolush_dry_mode_uses_humidity_target_not_temperature() -> None:
@@ -315,7 +316,7 @@ async def test_aerolush_dry_mode_uses_humidity_target_not_temperature() -> None:
     entity = _make_ac_entity(coordinator)
 
     assert entity.hvac_mode == HVACMode.DRY
-    assert entity.hvac_action == HVACAction.DRYING
+    assert entity.hvac_action is None
     assert not entity.supported_features & ClimateEntityFeature.TARGET_TEMPERATURE
     assert entity.supported_features & ClimateEntityFeature.TARGET_HUMIDITY
     assert entity.target_temperature is None
@@ -407,3 +408,37 @@ async def test_aerolush_turn_on_defaults_to_fan_only_without_known_function() ->
     coordinator.async_publish_shadow_update.assert_awaited_once_with(
         build_aircd_state_payload(True), device_id=_AC_DEV_ID
     )
+
+
+async def test_aerolush_reported_minimum_temperature_and_conversion() -> None:
+    coordinator = _AeroLushStubCoordinator()
+    coordinator.data = {"shadows": {_AC_DEV_ID: {"aircd": {"state": 1, "function": 1, "target_min_temp": 1600}}}}
+    entity = _make_ac_entity(coordinator)
+    assert entity.min_temp == 16.0
+    with pytest.raises(ValueError, match="reported minimum"):
+        await entity.async_set_temperature(temperature=15.0)
+    coordinator.async_publish_shadow_update.assert_not_awaited()
+    entity_f = _make_ac_entity(coordinator, temp_unit="fahrenheit")
+    assert entity_f.min_temp == pytest.approx(60.8)
+    await entity_f.async_set_temperature(temperature=60.8)
+    coordinator.async_publish_shadow_update.assert_awaited_once_with(
+        build_aircd_target_temp_payload(1600), device_id=_AC_DEV_ID
+    )
+
+
+async def test_aerolush_unknown_power_and_invalid_readings() -> None:
+    coordinator = _AeroLushStubCoordinator()
+    coordinator.data = {
+        "shadows": {_AC_DEV_ID: {"aircd": {"state": None, "target_min_temp": -6666}}},
+        "sensors": {_AC_DEV_ID: {"pTemp": -6666, "inTemp": 2100, "pHumi": -6666}},
+    }
+    entity = _make_ac_entity(coordinator)
+    assert entity.hvac_mode is None
+    assert entity.hvac_action is None
+    assert entity.extra_state_attributes["activity_status"] == "unverified"
+    assert entity.min_temp == 10.0
+    assert entity.current_temperature == 21.0
+    assert entity.current_humidity is None
+    for invalid in (True, float("nan"), float("inf")):
+        await entity.async_set_temperature(temperature=invalid)
+    coordinator.async_publish_shadow_update.assert_not_awaited()

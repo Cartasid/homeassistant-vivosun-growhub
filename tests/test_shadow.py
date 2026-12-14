@@ -459,3 +459,21 @@ def test_build_aircd_fan_level_payload_allows_only_quiet_and_standard() -> None:
     assert build_aircd_fan_level_payload(100) == {"state": {"desired": {"aircd": {"wdLv": 100}}}}
     with pytest.raises(ValueError):
         build_aircd_fan_level_payload(75)
+
+
+def test_aerolush_desired_only_never_becomes_reported() -> None:
+    parsed = parse_shadow_document({"state": {"desired": {"aircd": {"state": 1, "func": 3}}}})
+    assert "aircd" not in parsed
+    assert "aircd" not in parsed["reported_supported"]
+    parsed = parse_shadow_document({
+        "state": {
+            "reported": {"aircd": {"state": 0}},
+            "desired": {"aircd": {"state": 1, "func": 3}},
+        }
+    })
+    assert parsed["aircd"] == {"state": 0, "on": False}
+
+
+def test_aerolush_invalid_shadow_fields_remain_unknown() -> None:
+    parsed = parse_reported_fragment({"aircd": {"state": -6666, "pause": -6666, "func": -6666}})
+    assert parsed["aircd"] == {"state": None, "on": None, "pause": None, "function": None}

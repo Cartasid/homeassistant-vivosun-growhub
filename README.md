@@ -219,6 +219,34 @@ The coordinator polls recent samples and uses the newest point-log row as the cu
 
 For implementation details, see [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 
+## AeroLush C08 (Cartasid fork)
+
+The existing C08 climate entity retains its unique ID, cooling, heating,
+dry and fan-only modes, quiet/standard fan settings, and humidity control
+(minimum 40%). Existing `set_aerolush_aircd` and `clear_aerolush_desired`
+services are retained. The integration does not infer actual compressor
+activity from a configured mode: pause means idle, and otherwise activity
+may remain unknown.
+
+Version 0.4.5.post8 selectively adapts C08 improvements from
+[upstream PR #35](https://github.com/lientry/homeassistant-vivosun-growhub/pull/35)
+and the [0.6.0 upstream tree](https://github.com/lientry/homeassistant-vivosun-growhub/tree/2820298b3a084294528becf797b1de6e0a8585b1):
+
+- C08 probe temperature, humidity and VPD sensor entities; reported VPD takes
+  precedence, otherwise air VPD is calculated from the matching probe pair
+  and marked with `source: computed`.
+- Honor a valid reported `aircd.tMin` temperature floor in Celsius or Fahrenheit;
+  retain the fork's existing maximum and fallback range.
+- Ignore desired-only C08 shadow updates as device confirmation (fork-specific
+  safeguard building on upstream shadow persistence work).
+- Include VSACA08 probe metadata in opt-in support captures.
+- Preserve existing devices, entity IDs, raw diagnostic services and HACS settings.
+
+Upstream only hardware-verified on/off and cooling; this fork retains its
+additional controls rather than removing them. The firmware version and
+behavior of the physical device must be checked with a fresh support capture
+and an on-device test before relying on additional modes.
+
 ## Troubleshooting
 
 ### Setup succeeds but entities stay unavailable
