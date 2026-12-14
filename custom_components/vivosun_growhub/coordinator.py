@@ -264,7 +264,7 @@ class VivosunCoordinator(DataUpdateCoordinator[dict[str, object]]):  # type: ign
         await self._connect_mqtt()
 
     async def _refresh_point_log(self) -> None:
-        """Refresh climate telemetry from the REST point-log endpoint for all devices."""
+        """Refresh climate telemetry for devices other than the external-control C08."""
         tokens = self._tokens
         if tokens is None or not self._devices:
             return
@@ -272,6 +272,9 @@ class VivosunCoordinator(DataUpdateCoordinator[dict[str, object]]):  # type: ign
         end_time = int(datetime.now(tz=UTC).timestamp())
         start_time = end_time - _POINT_LOG_WINDOW_SECONDS
         for device in self._devices:
+            if device.device_type == "air_conditioner":
+                self._sensor_states.pop(device.device_id, None)
+                continue
             try:
                 point_log = await self._api.get_point_log(
                     tokens, device, start_time=start_time, end_time=end_time
@@ -397,7 +400,12 @@ class VivosunCoordinator(DataUpdateCoordinator[dict[str, object]]):  # type: ign
                     self._parse_json_object(payload)
             # Channel topics: {topic_prefix}/channel/app
             elif "/channel/app" in topic:
-                self._merge_sensor_state(device_id, parse_channel_sensor_payload(payload))
+                device = self.get_device(device_id)
+                if device is not None and device.device_type == "air_conditioner":
+                    # Ignore C08 measurement contents; retain the connection heartbeat.
+                    self._sensor_states.pop(device_id, None)
+                else:
+                    self._merge_sensor_state(device_id, parse_channel_sensor_payload(payload))
                 self._set_shadow_connection_state(device_id, True)
                 updated = True
         except ShadowParseError:
