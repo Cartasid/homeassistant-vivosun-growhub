@@ -581,30 +581,13 @@ async def test_sensor_water_level_scales_raw_value(hass: HomeAssistant) -> None:
     assert water_level.native_unit_of_measurement == PERCENTAGE
 
 
-async def test_aerolush_probe_sensors_and_vpd_fallback(hass: HomeAssistant) -> None:
+async def test_aerolush_does_not_create_measurement_entities(hass: HomeAssistant) -> None:
     coordinator = _StubCoordinator(device_type="air_conditioner")
-    coordinator.data = {"sensors": {_DEV_ID: {"pTemp": 2500, "pHumi": 6000}}}
-    entry = MockConfigEntry(domain=DOMAIN, title="t", data={}, options={"temp_unit": "fahrenheit"})
+    coordinator.data = {"sensors": {_DEV_ID: {"pTemp": 2500, "pHumi": 6000, "pVpd": 126}}}
+    entry = MockConfigEntry(domain=DOMAIN, title="t", data={})
     hass.data.setdefault(DOMAIN, {})[entry.entry_id] = RuntimeData(
         entry_id=entry.entry_id, coordinator=cast("object", coordinator)
     )
     added: list[VivosunChannelSensorEntity] = []
     await async_setup_entry(hass, entry, added.extend)
-    by_id = {entity.unique_id: entity for entity in added}
-    assert set(by_id) == {f"vivosun_growhub_{_DEV_ID}_{key}" for key in ("pTemp", "pHumi", "pVpd")}
-    assert by_id[f"vivosun_growhub_{_DEV_ID}_pTemp"].native_value == 77.0
-    assert by_id[f"vivosun_growhub_{_DEV_ID}_pHumi"].native_value == 60.0
-    vpd = by_id[f"vivosun_growhub_{_DEV_ID}_pVpd"]
-    assert vpd.native_value == 1.27
-    assert vpd.extra_state_attributes == {"quantity": "vpd", "source": "computed"}
-
-    coordinator.data = {"sensors": {_DEV_ID: {"pTemp": 2500, "pHumi": 6000, "pVpd": 155}}}
-    assert vpd.native_value == 1.55
-    assert vpd.extra_state_attributes == {"quantity": "vpd", "source": "reported"}
-
-    coordinator.data = {"sensors": {_DEV_ID: {"pTemp": 2500, "pHumi": 6000, "pVpd": -6666}}}
-    assert vpd.native_value == 1.27
-    coordinator.data = {"sensors": {_DEV_ID: {"pTemp": 2500, "pHumi": 10001}}}
-    assert vpd.native_value is None
-    coordinator.data = {"sensors": {_DEV_ID: {"pTemp": 2500, "inHumi": 6000}}}
-    assert vpd.native_value is None
+    assert added == []
