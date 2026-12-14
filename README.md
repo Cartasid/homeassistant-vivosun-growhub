@@ -228,6 +228,17 @@ services are retained. The integration does not infer actual compressor
 activity from a configured mode: pause means idle, and otherwise activity
 may remain unknown.
 
+### External Home Assistant control
+
+The C08's temperature, humidity and VPD measurements are read-only telemetry.
+They are not inputs to any integration-side control loop or automatic mode
+selection. Commands come from Home Assistant's manual actions, services or
+automations, which can use independent external sensors. The new probe entities
+can be disabled in the entity registry if not needed. The reported `tMin`
+value is a device target limit, not a measured temperature. The integration
+cannot disable or bypass the physical unit's firmware-internal thermostat,
+humidity regulation or safety protections.
+
 Version 0.4.5.post8 selectively adapts C08 improvements from
 [upstream PR #35](https://github.com/lientry/homeassistant-vivosun-growhub/pull/35)
 and the [0.6.0 upstream tree](https://github.com/lientry/homeassistant-vivosun-growhub/tree/2820298b3a084294528becf797b1de6e0a8585b1):

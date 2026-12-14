@@ -442,3 +442,51 @@ async def test_aerolush_unknown_power_and_invalid_readings() -> None:
     for invalid in (True, float("nan"), float("inf")):
         await entity.async_set_temperature(temperature=invalid)
     coordinator.async_publish_shadow_update.assert_not_awaited()
+
+
+@pytest.mark.parametrize(
+    "readings",
+    [
+        {},
+        {"pTemp": 1200, "pHumi": 2000, "pVpd": 300},
+        {"pTemp": 3500, "pHumi": 9500, "pVpd": 10},
+        {"pTemp": -6666, "pHumi": -6666, "pVpd": -6666},
+    ],
+)
+async def test_aerolush_commands_are_independent_of_probe_readings(readings: dict[str, int]) -> None:
+    coordinator = _AeroLushStubCoordinator()
+    coordinator.data = {
+        "shadows": {_AC_DEV_ID: {"aircd": {"state": 1, "function": 1, "target_min_temp": 1600}}},
+        "sensors": {_AC_DEV_ID: readings},
+    }
+    entity = _make_ac_entity(coordinator)
+    coordinator.async_publish_shadow_update.assert_not_awaited()
+
+    await entity.async_set_temperature(temperature=24.0)
+    coordinator.async_publish_shadow_update.assert_awaited_once_with(
+        build_aircd_target_temp_payload(2400), device_id=_AC_DEV_ID
+    )
+    coordinator.async_publish_shadow_update.reset_mock()
+
+    await entity.async_set_hvac_mode(HVACMode.DRY)
+    coordinator.async_publish_shadow_update.assert_awaited_once_with(
+        build_aircd_payload({"state": 1, "func": 3}), device_id=_AC_DEV_ID
+    )
+    coordinator.async_publish_shadow_update.reset_mock()
+
+    await entity.async_set_humidity(55)
+    coordinator.async_publish_shadow_update.assert_awaited_once_with(
+        build_aircd_target_humidity_payload(5500), device_id=_AC_DEV_ID
+    )
+    coordinator.async_publish_shadow_update.reset_mock()
+
+    await entity.async_set_fan_mode("standard")
+    coordinator.async_publish_shadow_update.assert_awaited_once_with(
+        build_aircd_fan_level_payload(100), device_id=_AC_DEV_ID
+    )
+    coordinator.async_publish_shadow_update.reset_mock()
+
+    await entity.async_turn_off()
+    coordinator.async_publish_shadow_update.assert_awaited_once_with(
+        build_aircd_state_payload(False), device_id=_AC_DEV_ID
+    )
