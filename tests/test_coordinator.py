@@ -830,3 +830,46 @@ async def test_coordinator_start_idempotent_and_select_device_requires_entries(
     empty_coordinator = VivosunCoordinator(hass, object(), email="user@example.com", password="secret")
     with pytest.raises(VivosunResponseError, match="No devices found"):
         await empty_coordinator.async_start()
+
+
+async def test_aerolush_ignores_rest_and_mqtt_measurements(
+    hass: HomeAssistant,
+    monkeypatch: MonkeyPatch,
+) -> None:
+    api = _ApiStub()
+    api.devices.append(
+        DeviceInfo(
+            device_id="device-c08",
+            client_id="thing-c08",
+            topic_prefix="topic/c08",
+            name="AeroLush C08",
+            online=True,
+            scene_id=66080,
+            device_type="air_conditioner",
+        )
+    )
+    api.point_log = {"pTemp": 2500, "pHumi": 6000, "pVpd": 126}
+    aws_auth = _AwsAuthStub()
+    aws_auth.queue_credentials(_credentials(datetime.now(tz=UTC) + timedelta(hours=1)))
+    _patch_coordinator_deps(monkeypatch, api, aws_auth)
+    coordinator = VivosunCoordinator(hass, object(), email="user@example.com", password="secret")
+    await coordinator.async_start()
+    try:
+        # Only the two other devices request point logs.
+        assert api.calls.count("get_point_log") == 2
+        assert "device-c08" not in coordinator.data["sensors"]
+        assert coordinator.data["sensors"]["device-1"]["pTemp"] == 2500
+        mqtt = _MqttStub.instances[0]
+        await mqtt.emit(
+            TOPIC_CHANNEL_APP.format(topic_prefix="topic/c08"),
+            b'{"pTemp":3500,"pHumi":9500,"pVpd":10}',
+        )
+        assert "device-c08" not in coordinator.data["sensors"]
+        assert coordinator.data["shadows"]["device-c08"]["connection"]["connected"] is True
+        await mqtt.emit(
+            TOPIC_SHADOW_GET_ACCEPTED.format(thing="thing-c08"),
+            b'{"state":{"reported":{"aircd":{"state":1,"func":1,"tTemp":2400}}}}',
+        )
+        assert coordinator.data["shadows"]["device-c08"]["aircd"]["target_temp"] == 2400
+    finally:
+        await coordinator.async_shutdown()
