@@ -26,7 +26,6 @@ from .const import (
     DOMAIN,
     MODE_AUTO,
     MODE_MANUAL,
-    SENSOR_UNAVAILABLE_SENTINEL,
     TEMP_SCALE_FACTOR,
 )
 from .coordinator import VivosunCoordinator
@@ -336,20 +335,10 @@ class VivosunAeroLushClimateEntity(CoordinatorEntity[VivosunCoordinator], Climat
 
     @property
     def min_temp(self) -> float:
-        """Honor a valid device-reported C08 temperature floor, in the display unit."""
-        minimum = self._minimum_target_raw() / TEMP_SCALE_FACTOR
+        """Return the fixed configured target minimum, independent of telemetry."""
         if self._temp_unit_config() == _UNIT_FAHRENHEIT:
-            return (minimum * 9 / 5) + 32
-        return minimum
-
-    def _minimum_target_raw(self) -> int:
-        minimum = self._aircd_state().get("target_min_temp")
-        if (
-            type(minimum) is int
-            and self._attr_min_temp * TEMP_SCALE_FACTOR <= minimum <= self._attr_max_temp * TEMP_SCALE_FACTOR
-        ):
-            return minimum
-        return round(self._attr_min_temp * TEMP_SCALE_FACTOR)
+            return (float(self._attr_min_temp) * 9 / 5) + 32
+        return float(self._attr_min_temp)
 
     @property
     def max_temp(self) -> float:
@@ -420,22 +409,13 @@ class VivosunAeroLushClimateEntity(CoordinatorEntity[VivosunCoordinator], Climat
 
     @property
     def current_temperature(self) -> float | None:
-        """Return current temperature from the first available probe sensor."""
-        raw = self._raw_sensor_value(("pTemp", "inTemp", "bTemp"))
-        if raw is None:
-            return None
-        value = raw / TEMP_SCALE_FACTOR
-        if self._temp_unit_config() == _UNIT_FAHRENHEIT:
-            return (value * 9 / 5) + 32
-        return value
+        """External-control C08: never expose device temperature as an input."""
+        return None
 
     @property
     def current_humidity(self) -> float | None:
-        """Return current humidity from the first available probe sensor."""
-        raw = self._raw_sensor_value(("pHumi", "inHumi", "bHumi"))
-        if raw is None:
-            return None
-        return raw / 100
+        """External-control C08: never expose device humidity as an input."""
+        return None
 
     @property
     def fan_mode(self) -> str | None:
@@ -538,8 +518,6 @@ class VivosunAeroLushClimateEntity(CoordinatorEntity[VivosunCoordinator], Climat
         if not self._attr_min_temp <= temperature <= self._attr_max_temp:
             raise ValueError("AeroLush target temperature is outside the configured range")
         target_raw = round(temperature * TEMP_SCALE_FACTOR)
-        if target_raw < self._minimum_target_raw():
-            raise ValueError("AeroLush target temperature is below the reported minimum")
         await self.coordinator.async_publish_shadow_update(
             build_aircd_target_temp_payload(target_raw), device_id=self._device_id
         )
@@ -572,13 +550,3 @@ class VivosunAeroLushClimateEntity(CoordinatorEntity[VivosunCoordinator], Climat
         if isinstance(configured_unit, str):
             return configured_unit
         return DEFAULT_TEMP_UNIT
-
-    def _raw_sensor_value(self, keys: tuple[str, ...]) -> int | None:
-        sensors = sensor_slice(self.coordinator, self._device_id)
-        for key in keys:
-            raw = sensors.get(key)
-            if isinstance(raw, bool):
-                continue
-            if isinstance(raw, int) and raw != SENSOR_UNAVAILABLE_SENTINEL:
-                return raw
-        return None

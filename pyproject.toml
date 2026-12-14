@@ -1,6 +1,6 @@
 [project]
 name = "homeassistant-vivosun-growhub"
-version = "0.4.5.post8"
+version = "0.4.5.post9"
 requires-python = ">=3.11"
 
 [tool.ruff]
