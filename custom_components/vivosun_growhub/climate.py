@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 from collections.abc import Mapping
 from typing import TYPE_CHECKING, ClassVar, cast
 
@@ -25,6 +26,7 @@ from .const import (
     DOMAIN,
     MODE_AUTO,
     MODE_MANUAL,
+    SENSOR_UNAVAILABLE_SENTINEL,
     TEMP_SCALE_FACTOR,
 )
 from .coordinator import VivosunCoordinator
@@ -334,10 +336,20 @@ class VivosunAeroLushClimateEntity(CoordinatorEntity[VivosunCoordinator], Climat
 
     @property
     def min_temp(self) -> float:
-        """Return the configured minimum target temperature."""
+        """Honor a valid device-reported C08 temperature floor, in the display unit."""
+        minimum = self._minimum_target_raw() / TEMP_SCALE_FACTOR
         if self._temp_unit_config() == _UNIT_FAHRENHEIT:
-            return (float(self._attr_min_temp) * 9 / 5) + 32
-        return float(self._attr_min_temp)
+            return (minimum * 9 / 5) + 32
+        return minimum
+
+    def _minimum_target_raw(self) -> int:
+        minimum = self._aircd_state().get("target_min_temp")
+        if (
+            type(minimum) is int
+            and self._attr_min_temp * TEMP_SCALE_FACTOR <= minimum <= self._attr_max_temp * TEMP_SCALE_FACTOR
+        ):
+            return minimum
+        return round(self._attr_min_temp * TEMP_SCALE_FACTOR)
 
     @property
     def max_temp(self) -> float:
@@ -351,10 +363,14 @@ class VivosunAeroLushClimateEntity(CoordinatorEntity[VivosunCoordinator], Climat
         """Return the configured HVAC mode."""
         aircd = self._aircd_state()
         state = aircd.get("state")
-        if not (isinstance(state, int) and state == 1):
+        if type(state) is not int:
+            return None
+        if state == 0:
             return HVACMode.OFF
+        if state != 1:
+            return None
         function = aircd.get("function")
-        if isinstance(function, int):
+        if type(function) is int:
             return _AIRCD_FUNC_TO_HVAC_MODE.get(function)
         return None
 
@@ -464,7 +480,7 @@ class VivosunAeroLushClimateEntity(CoordinatorEntity[VivosunCoordinator], Climat
         pause = aircd.get("pause")
         if mode == HVACMode.OFF:
             attrs["activity_status"] = "off"
-        elif isinstance(pause, int) and pause == 1:
+        elif mode is not None and type(pause) is int and pause == 1:
             attrs["activity_status"] = "idle"
         else:
             attrs["activity_status"] = "unverified"
@@ -510,12 +526,20 @@ class VivosunAeroLushClimateEntity(CoordinatorEntity[VivosunCoordinator], Climat
         if self.hvac_mode == HVACMode.DRY:
             return
         temperature = kwargs.get("temperature")
-        if not isinstance(temperature, (int, float)):
+        if (
+            isinstance(temperature, bool)
+            or not isinstance(temperature, (int, float))
+            or not math.isfinite(temperature)
+        ):
             return
         # Convert from display unit back to Celsius for raw storage.
         if self._temp_unit_config() == _UNIT_FAHRENHEIT:
             temperature = (temperature - 32) * 5 / 9
+        if not self._attr_min_temp <= temperature <= self._attr_max_temp:
+            raise ValueError("AeroLush target temperature is outside the configured range")
         target_raw = round(temperature * TEMP_SCALE_FACTOR)
+        if target_raw < self._minimum_target_raw():
+            raise ValueError("AeroLush target temperature is below the reported minimum")
         await self.coordinator.async_publish_shadow_update(
             build_aircd_target_temp_payload(target_raw), device_id=self._device_id
         )
@@ -555,6 +579,6 @@ class VivosunAeroLushClimateEntity(CoordinatorEntity[VivosunCoordinator], Climat
             raw = sensors.get(key)
             if isinstance(raw, bool):
                 continue
-            if isinstance(raw, int):
+            if isinstance(raw, int) and raw != SENSOR_UNAVAILABLE_SENTINEL:
                 return raw
         return None

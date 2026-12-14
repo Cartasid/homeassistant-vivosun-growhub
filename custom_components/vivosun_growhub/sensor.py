@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any, cast
@@ -193,6 +194,7 @@ _DEVICE_TYPE_SENSORS: dict[str, frozenset[str]] = {
     "dehumidifier": frozenset({"pTemp", "pHumi", "pVpd"}),
     "humidifier": frozenset({"pTemp", "pHumi", "pVpd", "waterLv", "coreTemp"}),
     "heater": frozenset({"pTemp", "pHumi", "pVpd"}),
+    "air_conditioner": frozenset({"pTemp", "pHumi", "pVpd"}),
 }
 
 
@@ -283,6 +285,8 @@ class VivosunChannelSensorEntity(CoordinatorEntity[VivosunCoordinator], SensorEn
         """Return current sensor value from the latest point-log sample."""
         raw_value = self._raw_channel_value()
         if raw_value is None:
+            if self._is_air_conditioner_vpd():
+                return self._computed_probe_vpd()
             return None
 
         if self.entity_description.quantity == "signal_strength":
@@ -298,8 +302,39 @@ class VivosunChannelSensorEntity(CoordinatorEntity[VivosunCoordinator], SensorEn
     def extra_state_attributes(self) -> dict[str, str] | None:
         """Return extra attributes for non-standard quantities."""
         if self.entity_description.quantity == "vpd":
-            return {"quantity": "vpd"}
+            attrs = {"quantity": "vpd"}
+            if self._is_air_conditioner_vpd():
+                if self._raw_channel_value() is not None:
+                    attrs["source"] = "reported"
+                elif self._computed_probe_vpd() is not None:
+                    attrs["source"] = "computed"
+            return attrs
         return None
+
+    def _is_air_conditioner_vpd(self) -> bool:
+        if self.entity_description.channel_key != "pVpd":
+            return False
+        device = self.coordinator.get_device(self._device_id)
+        return device is not None and device.device_type == "air_conditioner"
+
+    def _computed_probe_vpd(self) -> float | None:
+        """Calculate air VPD from matching C08 probe temperature and humidity (FAO-56)."""
+        sensors = sensor_slice(self.coordinator, self._device_id)
+        temp = sensors.get("pTemp")
+        humidity = sensors.get("pHumi")
+        if (
+            type(temp) is not int
+            or type(humidity) is not int
+            or temp == SENSOR_UNAVAILABLE_SENTINEL
+            or humidity == SENSOR_UNAVAILABLE_SENTINEL
+            or not 0 <= humidity <= 100 * TEMP_SCALE_FACTOR
+        ):
+            return None
+        temp_c = temp / TEMP_SCALE_FACTOR
+        if not -100 <= temp_c <= 100:
+            return None
+        saturation = 0.6108 * math.exp(17.27 * temp_c / (temp_c + 237.3))
+        return round(saturation * (1 - humidity / (100 * TEMP_SCALE_FACTOR)), 2)
 
     def _raw_channel_value(self) -> int | None:
         sensors = sensor_slice(self.coordinator, self._device_id)
@@ -307,7 +342,7 @@ class VivosunChannelSensorEntity(CoordinatorEntity[VivosunCoordinator], SensorEn
             value = sensors.get(key)
             if isinstance(value, bool):
                 continue
-            if isinstance(value, int):
+            if isinstance(value, int) and value != SENSOR_UNAVAILABLE_SENTINEL:
                 return value
         return None
 
