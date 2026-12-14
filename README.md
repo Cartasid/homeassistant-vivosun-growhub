@@ -230,24 +230,27 @@ may remain unknown.
 
 ### External Home Assistant control
 
-The C08's temperature, humidity and VPD measurements are read-only telemetry.
-They are not inputs to any integration-side control loop or automatic mode
-selection. Commands come from Home Assistant's manual actions, services or
-automations, which can use independent external sensors. The new probe entities
-can be disabled in the entity registry if not needed. The reported `tMin`
-value is a device target limit, not a measured temperature. The integration
-cannot disable or bypass the physical unit's firmware-internal thermostat,
-humidity regulation or safety protections.
+The C08 is strictly externally controlled: its own temperature, humidity and
+VPD measurements are not queried via REST point logs, are ignored on normal
+MQTT channel messages, and are not exposed as Home Assistant measurement
+entities or current climate values. No device-based VPD, fake readings or
+fallback measurement is calculated. External Home Assistant sensors and
+automations supply all control decisions. MQTT heartbeats, confirmed operating
+state and setpoints remain available. The integration retains the original
+fixed target range (10–40 °C) and does not apply the reported `tMin` as an
+additional software restriction. Opt-in raw support captures remain diagnostics
+only. The integration cannot disable or bypass the physical unit's
+firmware-internal regulation or safety protections. Existing C08 probe entities
+from post8 are no longer provided and may be removed from the entity registry
+if they remain unavailable.
 
-Version 0.4.5.post8 selectively adapts C08 improvements from
+Version 0.4.5.post9 selectively adapts C08 improvements from
 [upstream PR #35](https://github.com/lientry/homeassistant-vivosun-growhub/pull/35)
 and the [0.6.0 upstream tree](https://github.com/lientry/homeassistant-vivosun-growhub/tree/2820298b3a084294528becf797b1de6e0a8585b1):
 
-- C08 probe temperature, humidity and VPD sensor entities; reported VPD takes
-  precedence, otherwise air VPD is calculated from the matching probe pair
-  and marked with `source: computed`.
-- Honor a valid reported `aircd.tMin` temperature floor in Celsius or Fahrenheit;
-  retain the fork's existing maximum and fallback range.
+- Exclude C08 measurements from normal REST polling, MQTT sensor processing
+  and climate/sensor entities; retain existing control commands.
+- Preserve the original fixed target range regardless of reported `aircd.tMin`.
 - Ignore desired-only C08 shadow updates as device confirmation (fork-specific
   safeguard building on upstream shadow persistence work).
 - Include VSACA08 probe metadata in opt-in support captures.
